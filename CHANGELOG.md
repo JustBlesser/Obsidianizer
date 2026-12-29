@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Fixed
+- **`Obsidianizer.bat` double-click launcher** now falls back to the Windows
+  `py -3` launcher when `python` is not on PATH (the Microsoft Store alias is
+  not a Python install), keeping the project `.venv` first and giving a clear
+  install hint when no Python 3 is found.
+
 ### Added
 - **Cleanup of notes in unselected/excluded folders** — the tab-1 button
   «🧹 Delete notes of unselected» removes Obsidianizer-owned cards
