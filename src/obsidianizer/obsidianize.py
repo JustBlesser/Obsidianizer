@@ -248,6 +248,16 @@ class UpdateSummary:
     failed: list[str] = field(default_factory=list)
 
 
+@dataclass
+class CleanupSummary:
+    """Result of one cleanup_excluded_artifacts run."""
+
+    dirs: int = 0
+    removed: list[str] = field(default_factory=list)
+    skipped: list[str] = field(default_factory=list)
+    failed: list[str] = field(default_factory=list)
+
+
 # --------------------------------------------------------------------------
 # Scanning (read-only)
 # --------------------------------------------------------------------------
@@ -2281,6 +2291,158 @@ def _norm_sel_rel(rel: str | None) -> str | None:
     if any(p in ("", ".", "..") for p in parts):
         return None
     return s
+
+
+def _review_is_ours(content: str) -> bool:
+    """True when a ``*_обзор.md`` file has the AI-review frontmatter shape."""
+
+    try:
+        props = parse_frontmatter(content)
+    except Exception:  # noqa: BLE001 — unreadable frontmatter is never ours
+        return False
+    return props.get("type") == "обзор" and bool(props.get("generated"))
+
+
+def _cleanup_unlink(
+    path: Path, rel: str, summary: CleanupSummary, dry_run: bool
+) -> None:
+    file_rel = _join_rel(rel, path.name)
+    if dry_run:
+        summary.removed.append(file_rel)
+        return
+    try:
+        path.unlink()
+        summary.removed.append(file_rel)
+    except OSError:
+        summary.failed.append(file_rel)
+
+
+def _cleanup_one_dir(
+    directory: Path, rel: str, summary: CleanupSummary, dry_run: bool
+) -> None:
+    """Remove Obsidianizer-owned derived files of one folder (never foreign)."""
+
+    name = directory.name
+    card_p = directory / (name + ".md")
+    notes_p = directory / (name + NOTES_SUFFIX)
+    review_p = directory / (name + REVIEW_SUFFIX)
+
+    card_owned = False
+    if card_p.is_file():
+        try:
+            card_owned = card_is_ours(card_p.read_text(encoding="utf-8"))
+        except OSError:
+            card_owned = False
+        if card_owned:
+            _cleanup_unlink(card_p, rel, summary, dry_run)
+        else:
+            summary.skipped.append(_join_rel(rel, card_p.name))
+
+    if notes_p.is_file():
+        # Notes files carry no ownership marker: they belong to the
+        # Obsidianizer only as a pair with our card. A foreign or orphaned
+        # notes file is never deleted.
+        if card_owned:
+            _cleanup_unlink(notes_p, rel, summary, dry_run)
+        else:
+            summary.skipped.append(_join_rel(rel, notes_p.name))
+
+    if review_p.is_file():
+        review_owned = card_owned
+        if not review_owned:
+            try:
+                review_owned = _review_is_ours(review_p.read_text(encoding="utf-8"))
+            except OSError:
+                review_owned = False
+        if review_owned:
+            _cleanup_unlink(review_p, rel, summary, dry_run)
+        else:
+            summary.skipped.append(_join_rel(rel, review_p.name))
+
+
+def cleanup_excluded_artifacts(
+    root: Path,
+    rels: list[str] | set[str] | None,
+    *,
+    protect: list[str] | set[str] | None = None,
+    dry_run: bool = False,
+) -> CleanupSummary:
+    """Delete Obsidianizer-created notes in unselected/excluded folders.
+
+    For every directory listed in ``rels`` (card-relative posix paths, ``""``
+    is the scan root) and its subdirectories:
+
+    * ``<dir>.md`` card — only when it carries ``obsidianizer: true``;
+    * ``<dir>_заметки.md`` notes file — only when the paired card is ours;
+    * ``<dir>_обзор.md`` AI review — only when its frontmatter is the review
+      shape (``type: обзор`` + ``generated``) or the paired card is ours.
+
+    Foreign/user files are never touched: they are reported in ``skipped``
+    instead. ``protect`` lists selected (checked) rels; every selected rel and
+    its ancestor chain are skipped (ancestors are structural containers the
+    next run needs). ``dry_run`` reports what would be removed without writes.
+    """
+
+    root = Path(root)
+    if not root.is_dir():
+        raise NotADirectoryError(f"Не папка: {root}")
+
+    protect_set: set[str] = set()
+    for r in protect or []:
+        n = _norm_sel_rel(r)
+        if n is None:
+            continue
+        protect_set.add(n)
+        if n:
+            parts = n.split("/")
+            for i in range(1, len(parts)):
+                protect_set.add("/".join(parts[:i]))
+            protect_set.add("")
+
+    clean_roots: list[str] = []
+    for r in rels or []:
+        n = _norm_sel_rel(r)
+        if n is not None and n not in clean_roots:
+            clean_roots.append(n)
+
+    summary = CleanupSummary()
+    seen: set[str] = set()
+    for rel in clean_roots:
+        base = root if rel == "" else root.joinpath(*rel.split("/"))
+        try:
+            if not base.is_dir() or base.is_symlink():
+                continue
+        except OSError:
+            continue
+        stack = [rel]
+        while stack:
+            cur = stack.pop()
+            if cur in seen:
+                continue
+            seen.add(cur)
+            cur_dir = root if cur == "" else root.joinpath(*cur.split("/"))
+            if cur not in protect_set:
+                summary.dirs += 1
+                try:
+                    _cleanup_one_dir(cur_dir, cur, summary, dry_run)
+                except Exception:  # noqa: BLE001 — isolate a bad folder
+                    summary.failed.append(cur or ".")
+            try:
+                entries = sorted(
+                    os.scandir(cur_dir), key=lambda e: e.name.casefold()
+                )
+            except OSError:
+                summary.failed.append(cur or ".")
+                continue
+            children: list[str] = []
+            for entry in entries:
+                try:
+                    if entry.is_dir(follow_symlinks=False):
+                        children.append(_join_rel(cur, entry.name))
+                except OSError:
+                    continue
+            stack.extend(reversed(children))
+    return summary
 
 
 def _account_summary(

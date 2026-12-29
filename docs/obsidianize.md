@@ -260,6 +260,14 @@ adjust the checks → Obsidianize only the checked ones.
   (`RENDER_VERSION` is not bumped by this feature).
 - **Rescan** re-applies system+user rules, defaults new folders by rule, and
   keeps manual checks of surviving rows.
+- **Cleaning notes of unselected folders.** The “🧹 Delete notes of unselected”
+  button removes Obsidianizer-created files in every folder whose checkbox is
+  off (rule-excluded or manually unchecked), including subfolders: own cards
+  (`obsidianizer: true`), their paired `<folder>_заметки.md`, and own
+  `<folder>_обзор.md` reviews. Checked folders and their ancestor containers
+  are protected. Foreign/user files are never deleted — they are reported as
+  skipped. A dry-run preview + confirmation dialog shows the file count and
+  paths first; project files and folders themselves stay untouched.
 - CLI `--select` takes comma-separated card-relative rels (`--select "."`
   means the root); unknown rels are rejected with an error.
 

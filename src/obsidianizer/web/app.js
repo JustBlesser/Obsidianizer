@@ -1541,6 +1541,65 @@
       runBtn.disabled = cc2.selected === 0;
       runBtn.title = cc2.selected === 0 ? t("obs.zero_selection") : t("obs.run_title");
     }
+    const cleanBtn = $("btnObsCleanup");
+    if (cleanBtn) {
+      const unchecked = obsRows.length - cc2.selected;
+      cleanBtn.disabled = unchecked === 0;
+      cleanBtn.title = unchecked === 0 ? t("obs.cleanup_none") : t("obs.cleanup_title");
+    }
+  }
+
+  // Unchecked rows = folders the current run will skip (rule-excluded or
+  // manually unchecked). Checked rows are protected, and so are their
+  // ancestor containers (the backend adds the ancestor chain).
+  function obsUncheckedRels() {
+    const rels = [];
+    const protect = [];
+    obsRows.forEach(function (row) {
+      if (obsChecked[row.rel]) protect.push(row.rel);
+      else rels.push(row.rel);
+    });
+    return { rels: rels, protect: protect };
+  }
+
+  function runObsCleanup() {
+    if (!api) return;
+    const path = $("obsDir").value.trim();
+    if (!path) { setStatus(t("status.need_obs_folder"), "err"); return; }
+    if (!obsSelectionFresh(path)) {
+      setStatus(t("obs.cleanup_rescan"), "warn");
+      return;
+    }
+    const u = obsUncheckedRels();
+    if (u.rels.length === 0) { setStatus(t("obs.cleanup_none"), "warn"); return; }
+    const base = { path: path, rels: u.rels, protect: u.protect };
+    api.obs_cleanup_excluded(Object.assign({ dry_run: true }, base)).then(function (r) {
+      if (!r || r.ok === false) {
+        setStatus("Cleanup: " + ((r && r.error) || t("status.run_failed")), "err");
+        return;
+      }
+      if (!r.count) { setStatus(t("obs.cleanup_nothing"), "warn"); return; }
+      const sample = (r.removed || []).slice(0, 12).join("\n");
+      const more = r.count > 12 ? "\n… +" + (r.count - 12) : "";
+      const msg = t("obs.cleanup_confirm", { n: r.count, dirs: r.dirs }) +
+        "\n\n" + sample + more;
+      if (!window.confirm(msg)) return;
+      api.obs_cleanup_excluded(Object.assign({ dry_run: false }, base)).then(function (res) {
+        if (!res || res.ok === false) {
+          setStatus("Cleanup: " + ((res && res.error) || t("status.run_failed")), "err");
+          return;
+        }
+        const parts = [t("obs.cleanup_done", { n: res.count })];
+        if ((res.skipped || []).length) parts.push(t("obs.cleanup_skipped", { n: res.skipped.length }));
+        if ((res.failed || []).length) parts.push(t("obs.cleanup_failed", { n: res.failed.length }));
+        const cls = (res.failed || []).length ? "warn" : "ok";
+        setStatus("🧹 " + parts.join(" · "), cls);
+        renderLog("🧹 " + parts.join(" · "), cls);
+        runObsScan();
+      });
+    }).catch(function (err) {
+      setStatus("Cleanup: " + ((err && err.message) || String(err || "") || "—"), "err");
+    });
   }
 
   function renderObsScan(r) {
@@ -1586,6 +1645,8 @@
     $("btnObsScan").disabled = true;
     const rb = $("btnObsRun");
     if (rb) rb.disabled = true;
+    const cb = $("btnObsCleanup");
+    if (cb) cb.disabled = true;
   }
 
   function obsBusyStop() {
@@ -1595,6 +1656,9 @@
     // failure paths below the table never runs, so unlock explicitly.
     const rb = $("btnObsRun");
     if (rb) rb.disabled = false;
+    // btnObsCleanup stays disabled until a scan produces an unchecked row.
+    const cb = $("btnObsCleanup");
+    if (cb) cb.disabled = true;
   }
 
   function runObsScan() {
@@ -2157,6 +2221,7 @@
     });
     $("btnObsScan").addEventListener("click", runObsScan);
     $("btnObsRun").addEventListener("click", runObs);
+    $("btnObsCleanup").addEventListener("click", runObsCleanup);
     $("btnObsOpen").addEventListener("click", function () {
       api.obs_open_folder($("obsDir").value.trim());
     });

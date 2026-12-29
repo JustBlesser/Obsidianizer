@@ -243,6 +243,15 @@
       "obs.override_hint": "галочка включает каталог на один запуск; правило в настройках не меняется",
       "obs.zero_selection": "Выбрано: 0 — отметьте каталоги или нажмите «Выбрать всё»",
       "obs.rules": "Исключения (общие с вкладкой обработки): каталоги: {dirs}; маски: {masks}",
+      "obs.cleanup": "🧹 Удалить заметки невыбранных",
+      "obs.cleanup_title": "Удалить созданные Obsidianizer карточки, файлы заметок и обзоры в папках, с которых снята галочка (исключённых). Чужие заметки не трогаются",
+      "obs.cleanup_none": "Нет невыбранных папок для очистки",
+      "obs.cleanup_rescan": "Сначала просканируйте папку заново — выбор устарел",
+      "obs.cleanup_nothing": "В невыбранных папках нет файлов Obsidianizer для удаления",
+      "obs.cleanup_confirm": "Удалить файлы Obsidianizer в невыбранных папках?\nФайлов: {n} (папок: {dirs}).\nКарточки, файлы заметок (включая ваш текст в них) и обзоры будут удалены безвозвратно.",
+      "obs.cleanup_done": "Удалено файлов: {n}",
+      "obs.cleanup_skipped": "пропущено чужих: {n}",
+      "obs.cleanup_failed": "не удалось удалить: {n}",
 
       // ── chat processing (tab 2) ────────────────────────────────────────
       "chat.source": "Источник:",
@@ -627,6 +636,15 @@
       "obs.override_hint": "checking includes the folder for one run; the settings rule is unchanged",
       "obs.zero_selection": "Selected: 0 — tick folders or press “Select all”",
       "obs.rules": "Exclusions (shared with the Processing tab): dirs: {dirs}; masks: {masks}",
+      "obs.cleanup": "🧹 Delete notes of unselected",
+      "obs.cleanup_title": "Delete Obsidianizer-created cards, notes files and reviews in unchecked (excluded) folders. Foreign notes are left untouched",
+      "obs.cleanup_none": "No unselected folders to clean",
+      "obs.cleanup_rescan": "Rescan the folder first — the selection is stale",
+      "obs.cleanup_nothing": "No Obsidianizer files to delete in unselected folders",
+      "obs.cleanup_confirm": "Delete Obsidianizer files in unselected folders?\nFiles: {n} (folders: {dirs}).\nCards, notes files (including your text in them) and reviews will be deleted permanently.",
+      "obs.cleanup_done": "Files deleted: {n}",
+      "obs.cleanup_skipped": "foreign skipped: {n}",
+      "obs.cleanup_failed": "failed to delete: {n}",
 
       // ── chat processing (tab 2) ────────────────────────────────────────
       "chat.source": "Source:",

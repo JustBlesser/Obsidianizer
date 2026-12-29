@@ -914,6 +914,63 @@ class UIApp:
         finally:
             self._busy = False
 
+    def obs_cleanup_excluded(self, opts: dict | None = None) -> dict:
+        """Delete Obsidianizer-created notes in unchecked/excluded folders.
+
+        ``opts``: ``{"path": str, "rels": [rel...], "protect": [rel...],
+        "dry_run": bool}``. Only own cards (``obsidianizer: true``), their
+        paired ``*_заметки.md`` and own ``*_обзор.md`` reviews are removed;
+        foreign files are reported as ``skipped`` and never touched. Returns
+        ``{ok, root, dirs, removed, skipped, failed, count}``.
+        """
+        from .obsidianize import _norm_sel_rel, cleanup_excluded_artifacts
+
+        opts = opts or {}
+        path = (
+            str(opts.get("path") or "").strip()
+            or str(self.settings.obsidianize_dir).strip()
+        )
+        if not path:
+            return {"ok": False, "error": tr("err.no_folder")}
+        root = Path(path).expanduser()
+        if not root.is_dir():
+            return {"ok": False, "error": tr("err.folder_missing", path=root)}
+        try:
+            rels: list[str] = []
+            for r in opts.get("rels") or []:
+                n = _norm_sel_rel(r)
+                if n is not None and n not in rels:
+                    rels.append(n)
+            protect: list[str] = []
+            for r in opts.get("protect") or []:
+                n = _norm_sel_rel(r)
+                if n is not None and n not in protect:
+                    protect.append(n)
+            dry_run = bool(opts.get("dry_run"))
+            summary = cleanup_excluded_artifacts(
+                root, rels, protect=protect, dry_run=dry_run
+            )
+            logger.info(
+                "Obs cleanup: root=%s dirs=%d removed=%d skipped=%d failed=%d dry_run=%s",
+                root,
+                summary.dirs,
+                len(summary.removed),
+                len(summary.skipped),
+                len(summary.failed),
+                dry_run,
+            )
+            return {
+                "ok": True,
+                "root": str(root),
+                "dirs": summary.dirs,
+                "removed": list(summary.removed),
+                "skipped": list(summary.skipped),
+                "failed": list(summary.failed),
+                "count": len(summary.removed),
+            }
+        except Exception as exc:  # noqa: BLE001
+            return {"ok": False, "error": str(exc)}
+
     def obs_open_folder(self, path: str = "") -> dict:
         """Open the scanned folder in the system file manager."""
         if self._window is None:

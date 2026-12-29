@@ -1,5 +1,16 @@
 # Obsidianizer
 
+## [Unreleased]
+
+### Added
+- **Cleanup of notes in unselected/excluded folders** — the tab-1 button
+  «🧹 Delete notes of unselected» removes Obsidianizer-owned cards
+  (`obsidianizer: true`), their paired `*_заметки.md` files and own
+  `*_обзор.md` reviews in every unchecked (excluded) folder and its subtree.
+  Checked folders and their ancestor containers are protected; foreign files
+  are never deleted and are reported as skipped. A dry-run preview and a
+  confirmation dialog with the file list run first.
+
 ## [0.7.4] - 2026-10-14
 
 ### Fixed
