@@ -583,6 +583,7 @@ class UIApp:
             discover_dir_rels,
             format_changes,
             notes_file_path,
+            owned_artifacts,
             scan_tree,
         )
         from .exclusions import (
@@ -688,6 +689,11 @@ class UIApp:
                         diff.get("notes_changed") if diff else None,
                     )
 
+                try:
+                    notes_count = len(owned_artifacts(folder.path))
+                except Exception:  # noqa: BLE001 — count never breaks scan
+                    notes_count = 0
+
                 folders.append(
                     {
                         "rel": rel,
@@ -702,6 +708,9 @@ class UIApp:
                         "excluded": excluded_flag,
                         "kind": kind,
                         "checked_default": not excluded_flag,
+                        # Obsidianizer-owned files (card + notes + review) the
+                        # cleanup button would delete for this folder.
+                        "notes_count": notes_count,
                     }
                 )
             # excluded_dirs: ALL excluded rels (union rule), two groups:
@@ -721,6 +730,14 @@ class UIApp:
                         }
                     )
                 else:
+                    notes_count = 0
+                    if rel_d:
+                        try:
+                            notes_count = len(
+                                owned_artifacts(root.joinpath(*rel_d.split("/")))
+                            )
+                        except Exception:  # noqa: BLE001
+                            notes_count = 0
                     excluded_dirs.append(
                         {
                             "rel": rel_d,
@@ -728,6 +745,7 @@ class UIApp:
                             "checked_default": False,
                             "card": "excluded",
                             "in_tree": False,
+                            "notes_count": notes_count,
                         }
                     )
             changed_n = sum(1 for f in folders if f["card"] in ("stale", "missing"))

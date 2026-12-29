@@ -266,8 +266,10 @@ adjust the checks → Obsidianize only the checked ones.
   (`obsidianizer: true`), their paired `<folder>_заметки.md`, and own
   `<folder>_обзор.md` reviews. Checked folders and their ancestor containers
   are protected. Foreign/user files are never deleted — they are reported as
-  skipped. A dry-run preview + confirmation dialog shows the file count and
-  paths first; project files and folders themselves stay untouched.
+  skipped. Unchecking a folder that has Obsidianizer notes asks for
+  confirmation once (a batch uncheck shows a single summary for all affected
+  folders); the cleanup button then shows only a short count summary, not a
+  per-file warning. Project files and folders themselves stay untouched.
 - CLI `--select` takes comma-separated card-relative rels (`--select "."`
   means the root); unknown rels are rejected with an error.
 

@@ -1201,6 +1201,7 @@
         excluded: !!f.excluded, kind: f.kind || null,
         inTree: true,
         checkedDefault: f.checked_default !== false,
+        notesCount: f.notes_count || 0,
       };
     });
     (r.excluded_dirs || []).forEach(function (e) {
@@ -1217,6 +1218,7 @@
           excluded: true, kind: e.kind || "hidden-only",
           inTree: false,
           checkedDefault: false,
+          notesCount: e.notes_count || 0,
         };
       }
     });
@@ -1259,12 +1261,38 @@
     return { found: obsRows.length, selected: sel, excluded: exc };
   }
 
+  function obsNotesCount(row) {
+    if (!row) return 0;
+    if (row.data && row.data.notes_count) return row.data.notes_count;
+    return row.notesCount || 0;
+  }
+
+  // Warn once when unchecking folders that have Obsidianizer notes. Rows in
+  // ``rows`` are candidates; only currently-checked ones with notes count.
+  // Returns true when there is nothing to warn about or the user confirms.
+  function obsConfirmUncheck(rows) {
+    const losing = (rows || []).filter(function (row) {
+      return row && obsChecked[row.rel] && obsNotesCount(row) > 0;
+    });
+    if (losing.length === 0) return true;
+    if (losing.length === 1) {
+      const row = losing[0];
+      return window.confirm(t("obs.uncheck_confirm_one", {
+        name: row.rel || "·",
+        n: obsNotesCount(row),
+      }));
+    }
+    return window.confirm(t("obs.uncheck_confirm_many", { n: losing.length }));
+  }
+
   function obsSetAll(v) {
+    if (!v && !obsConfirmUncheck(obsRows)) return;
     obsRows.forEach(function (row) { obsChecked[row.rel] = v; });
     renderObsTable();
   }
 
   function obsInvert() {
+    if (!obsConfirmUncheck(obsRows)) return;
     obsRows.forEach(function (row) { obsChecked[row.rel] = !obsChecked[row.rel]; });
     renderObsTable();
   }
@@ -1311,10 +1339,12 @@
 
   function obsBranch(rel, v) {
     const prefix = rel ? rel + "/" : "";
-    obsRows.forEach(function (row) {
-      if (row.rel === rel || (prefix && row.rel.indexOf(prefix) === 0)) {
-        obsChecked[row.rel] = (v === "invert") ? !obsChecked[row.rel] : v;
-      }
+    const branch = obsRows.filter(function (row) {
+      return row.rel === rel || (prefix && row.rel.indexOf(prefix) === 0);
+    });
+    if (v !== true && !obsConfirmUncheck(branch)) return;
+    branch.forEach(function (row) {
+      obsChecked[row.rel] = (v === "invert") ? !obsChecked[row.rel] : v;
     });
     renderObsTable();
   }
@@ -1498,7 +1528,13 @@
     box.onchange = function (e) {
       const cb = e.target && e.target.closest ? e.target.closest("[data-obs-check]") : null;
       if (!cb || !box.contains(cb)) return;
-      obsChecked[cb.getAttribute("data-obs-check")] = cb.checked;
+      const rel = cb.getAttribute("data-obs-check");
+      const row = obsRows.find(function (r) { return r.rel === rel; });
+      if (!cb.checked && row && obsNotesCount(row) > 0 && !obsConfirmUncheck([row])) {
+        renderObsTable(); // user cancelled — restore the checked box
+        return;
+      }
+      obsChecked[rel] = cb.checked;
       renderObsTable();
     };
     box.onclick = function (e) {
@@ -1579,11 +1615,9 @@
         return;
       }
       if (!r.count) { setStatus(t("obs.cleanup_nothing"), "warn"); return; }
-      const sample = (r.removed || []).slice(0, 12).join("\n");
-      const more = r.count > 12 ? "\n… +" + (r.count - 12) : "";
-      const msg = t("obs.cleanup_confirm", { n: r.count, dirs: r.dirs }) +
-        "\n\n" + sample + more;
-      if (!window.confirm(msg)) return;
+      // One short summary instead of a per-note warning: the detailed warning
+      // already happens when a folder with notes is unchecked.
+      if (!window.confirm(t("obs.cleanup_confirm", { n: r.count, dirs: r.dirs }))) return;
       api.obs_cleanup_excluded(Object.assign({ dry_run: false }, base)).then(function (res) {
         if (!res || res.ok === false) {
           setStatus("Cleanup: " + ((res && res.error) || t("status.run_failed")), "err");

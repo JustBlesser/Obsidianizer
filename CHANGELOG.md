@@ -8,8 +8,9 @@
   (`obsidianizer: true`), their paired `*_заметки.md` files and own
   `*_обзор.md` reviews in every unchecked (excluded) folder and its subtree.
   Checked folders and their ancestor containers are protected; foreign files
-  are never deleted and are reported as skipped. A dry-run preview and a
-  confirmation dialog with the file list run first.
+  are never deleted and are reported as skipped. Unchecking a folder with
+  Obsidianizer notes prompts once (batch unchecking shows one shared warning);
+  the cleanup button shows only a short count summary, no per-file list.
 
 ## [0.7.4] - 2026-10-14
 

@@ -2317,10 +2317,14 @@ def _cleanup_unlink(
         summary.failed.append(file_rel)
 
 
-def _cleanup_one_dir(
-    directory: Path, rel: str, summary: CleanupSummary, dry_run: bool
-) -> None:
-    """Remove Obsidianizer-owned derived files of one folder (never foreign)."""
+def owned_artifacts(directory: Path) -> list[Path]:
+    """Existing Obsidianizer-owned derived files of one folder.
+
+    Ownership rule (shared with cleanup): own card by ``obsidianizer: true``;
+    notes file only as a pair with our card; review by its frontmatter shape
+    (``type: обзор`` + ``generated``) or as a pair with our card. Foreign files
+    are never returned.
+    """
 
     name = directory.name
     card_p = directory / (name + ".md")
@@ -2333,20 +2337,15 @@ def _cleanup_one_dir(
             card_owned = card_is_ours(card_p.read_text(encoding="utf-8"))
         except OSError:
             card_owned = False
-        if card_owned:
-            _cleanup_unlink(card_p, rel, summary, dry_run)
-        else:
-            summary.skipped.append(_join_rel(rel, card_p.name))
 
-    if notes_p.is_file():
-        # Notes files carry no ownership marker: they belong to the
-        # Obsidianizer only as a pair with our card. A foreign or orphaned
-        # notes file is never deleted.
-        if card_owned:
-            _cleanup_unlink(notes_p, rel, summary, dry_run)
-        else:
-            summary.skipped.append(_join_rel(rel, notes_p.name))
-
+    out: list[Path] = []
+    if card_owned:
+        out.append(card_p)
+    # Notes files carry no ownership marker: they belong to the Obsidianizer
+    # only as a pair with our card. A foreign or orphaned notes file is never
+    # considered ours.
+    if card_owned and notes_p.is_file():
+        out.append(notes_p)
     if review_p.is_file():
         review_owned = card_owned
         if not review_owned:
@@ -2355,9 +2354,33 @@ def _cleanup_one_dir(
             except OSError:
                 review_owned = False
         if review_owned:
-            _cleanup_unlink(review_p, rel, summary, dry_run)
+            out.append(review_p)
+    return out
+
+
+def _cleanup_one_dir(
+    directory: Path, rel: str, summary: CleanupSummary, dry_run: bool
+) -> None:
+    """Remove Obsidianizer-owned derived files of one folder (never foreign)."""
+
+    name = directory.name
+    owned = set(owned_artifacts(directory))
+    candidates = (
+        directory / (name + ".md"),
+        directory / (name + NOTES_SUFFIX),
+        directory / (name + REVIEW_SUFFIX),
+    )
+    for cand in candidates:
+        try:
+            exists = cand.is_file()
+        except OSError:
+            exists = False
+        if not exists:
+            continue
+        if cand in owned:
+            _cleanup_unlink(cand, rel, summary, dry_run)
         else:
-            summary.skipped.append(_join_rel(rel, review_p.name))
+            summary.skipped.append(_join_rel(rel, cand.name))
 
 
 def cleanup_excluded_artifacts(

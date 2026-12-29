@@ -154,6 +154,28 @@ def test_cleanup_rejects_traversal_and_unknown_rels(tmp_path: Path) -> None:
     assert not (tmp_path / (tmp_path.name + ".md")).exists()
 
 
+def test_obs_scan_reports_notes_count(tmp_path: Path) -> None:
+    _mk(tmp_path, "docs")
+    _mk(tmp_path, "foreign")
+    update_cards(tmp_path, ObsidianizeConfig())
+    docs = tmp_path / "docs"
+    (docs / "docs_обзор.md").write_text(
+        "---\ntype: обзор\ngenerated: 2026-01-01 10:00\nmodel: m\n---\n\nОбзор\n",
+        encoding="utf-8",
+    )
+    # foreign card is not ours: must not be counted as deletable notes
+    foreign_dir = tmp_path / "foreign"
+    (foreign_dir / "foreign.md").write_text("# чужая заметка\n", encoding="utf-8")
+    (foreign_dir / "foreign_заметки.md").unlink()
+    app = _ui_app(tmp_path)
+
+    r = app.obs_scan(str(tmp_path))
+    by_rel = {f["rel"]: f for f in r["folders"]}
+    assert by_rel["docs"]["notes_count"] == 3  # card + notes + review
+    assert by_rel["foreign"]["notes_count"] == 0
+    assert by_rel[""]["notes_count"] == 2  # root card + root notes
+
+
 def test_cleanup_ui_bridge(tmp_path: Path) -> None:
     _mk(tmp_path, "docs")
     update_cards(tmp_path, ObsidianizeConfig())
@@ -185,6 +207,13 @@ def test_cleanup_ui_and_i18n_contract() -> None:
     assert "function runObsCleanup" in js
     assert "obs_cleanup_excluded" in js
     assert 'btnObsCleanup' in js
+    # unchecking a folder with notes asks once (single or batch)
+    assert "function obsConfirmUncheck" in js
+    assert "obsNotesCount" in js
+    assert "obs.uncheck_confirm_one" in js
+    assert "obs.uncheck_confirm_many" in js
+    # the cleanup button shows a short summary, not a per-file list
+    assert "r.removed || []).slice(0, 12)" not in js
     for key in (
         "obs.cleanup",
         "obs.cleanup_title",
@@ -195,5 +224,7 @@ def test_cleanup_ui_and_i18n_contract() -> None:
         "obs.cleanup_done",
         "obs.cleanup_skipped",
         "obs.cleanup_failed",
+        "obs.uncheck_confirm_one",
+        "obs.uncheck_confirm_many",
     ):
         assert i18n.count(f'"{key}"') >= 2, key
