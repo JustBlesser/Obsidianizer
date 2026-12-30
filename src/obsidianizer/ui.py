@@ -169,6 +169,9 @@ def _fetch_latest_release() -> dict | None:
 
 
 LOG_FILE = _user_data_dir() / "obsidianizer.log"
+# Persistent content-hash index for Folder Obsidianizer scans: unchanged files
+# (same size + mtime_ns) are not re-read on the next scan.
+SCAN_INDEX_FILE = _user_data_dir() / "scan-hash-index.json"
 
 logger = logging.getLogger("obsidianizer.ui")
 
@@ -565,7 +568,24 @@ class UIApp:
         self._save_settings()
         return {"ok": True}
 
+    def _scan_cache_file(self) -> Path:
+        """Content-hash index location: next to config.yml (tmp in tests)."""
+        cp = getattr(self.settings, "config_path", None)
+        base = Path(cp).parent if cp else SCAN_INDEX_FILE.parent
+        return base / "scan-hash-index.json"
+
     def obs_scan(self, path: str = "") -> dict:
+        """Read-only scan with the persistent content-hash cache enabled."""
+
+        from .obsidianize import HashCache, use_hash_cache
+
+        cache = HashCache.load(self._scan_cache_file())
+        with use_hash_cache(cache):
+            res = self._obs_scan_impl(path)
+        cache.save()
+        return res
+
+    def _obs_scan_impl(self, path: str = "") -> dict:
         """Read-only scan: folder tree + card statuses + change details.
 
         Writes nothing. For every folder with an existing card the response
@@ -868,8 +888,9 @@ class UIApp:
         selection: set[str] | None = None,
         selection_provided: bool = False,
     ) -> None:
-        from .obsidianize import scan_tree, update_cards
+        from .obsidianize import HashCache, scan_tree, update_cards
 
+        cache = HashCache.load(self._scan_cache_file())
         try:
             tree = scan_tree(root, cfg)
             total = len(tree) if recursive else 1
@@ -910,7 +931,9 @@ class UIApp:
                 recursive=recursive,
                 selection=selection,
                 selection_provided=selection_provided,
+                hash_cache=cache,
             )
+            cache.save()
             self._on_event(
                 Event(
                     EventType.OBS_FINISHED,

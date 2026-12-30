@@ -27,6 +27,7 @@ import json
 import logging
 import os
 import re
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
 
@@ -1662,6 +1663,98 @@ def _card_rel_key(folder: FolderScan, rel: str) -> str:
     return rel[len(prefix):] if rel.startswith(prefix) else rel
 
 
+# --------------------------------------------------------------------------
+# Persistent content-hash cache (scan/update acceleration)
+# --------------------------------------------------------------------------
+
+_HASH_INDEX_VERSION = 1
+_ACTIVE_HASH_CACHE: "HashCache | None" = None
+
+
+def _cache_key(path: Path) -> str:
+    try:
+        resolved = path.resolve()
+    except OSError:
+        resolved = path
+    return os.path.normcase(str(resolved))
+
+
+class HashCache:
+    """Per-file content-hash cache keyed by (path, size, mtime_ns).
+
+    Repeated scans of the same tree skip reading file contents when neither
+    size nor mtime changed; changed/touched files are re-hashed once and the
+    entry is refreshed. The returned hash is always the sha1 of the bytes read
+    at least once for that exact (size, mtime_ns) pair.
+    """
+
+    def __init__(self, path: Path | None = None):
+        self.path = Path(path) if path else None
+        self.entries: dict[str, list] = {}
+        self.dirty = False
+
+    @classmethod
+    def load(cls, path: Path | None) -> "HashCache":
+        cache = cls(path)
+        if path is None:
+            return cache
+        try:
+            data = json.loads(Path(path).read_text(encoding="utf-8"))
+            if isinstance(data, dict) and data.get("version") == _HASH_INDEX_VERSION:
+                entries = data.get("files") or {}
+                if isinstance(entries, dict):
+                    cache.entries = entries
+        except (OSError, ValueError):
+            cache.entries = {}
+        return cache
+
+    def get(self, path: Path, size: int, mtime_ns: int) -> str | None:
+        ent = self.entries.get(_cache_key(path))
+        if isinstance(ent, list) and len(ent) == 3:
+            if ent[0] == size and ent[1] == mtime_ns and isinstance(ent[2], str) and ent[2]:
+                return ent[2]
+        return None
+
+    def put(self, path: Path, size: int, mtime_ns: int, digest: str) -> None:
+        if not digest:
+            return
+        key = _cache_key(path)
+        ent = [int(size), int(mtime_ns), str(digest)]
+        if self.entries.get(key) != ent:
+            self.entries[key] = ent
+            self.dirty = True
+
+    def save(self) -> bool:
+        if not self.path or not self.dirty:
+            return False
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = self.path.with_name(self.path.name + ".tmp")
+            payload = {"version": _HASH_INDEX_VERSION, "files": self.entries}
+            tmp.write_text(
+                json.dumps(payload, ensure_ascii=False, separators=(",", ":")),
+                encoding="utf-8",
+            )
+            os.replace(tmp, self.path)
+            self.dirty = False
+            return True
+        except OSError:
+            return False
+
+
+@contextmanager
+def use_hash_cache(cache: "HashCache | None"):
+    """Activate a hash cache for ``_compute_content_hashes`` calls in scope."""
+
+    global _ACTIVE_HASH_CACHE
+    prev = _ACTIVE_HASH_CACHE
+    _ACTIVE_HASH_CACHE = cache
+    try:
+        yield cache
+    finally:
+        _ACTIVE_HASH_CACHE = prev
+
+
 def _compute_content_hashes(folder: FolderScan) -> dict[str, str]:
     """sha1 of the FULL content of every direct file of the folder.
 
@@ -1671,16 +1764,29 @@ def _compute_content_hashes(folder: FolderScan) -> dict[str, str]:
     rel (the same basis :func:`folder_fingerprint` consumes). An unreadable
     file yields "" — not a valid hash, so it always counts as changed and
     the card refreshes as soon as the file becomes readable again.
+
+    When a :class:`HashCache` is active (see :func:`use_hash_cache`), files
+    whose (size, mtime_ns) match the cached entry are not read again.
     """
 
     hashes: dict[str, str] = {}
+    cache = _ACTIVE_HASH_CACHE
     for f in folder.files:
+        file_path = folder.path / f.name
+        if cache is not None:
+            cached = cache.get(file_path, f.size, f.mtime_ns)
+            if cached is not None:
+                hashes[f.rel] = cached
+                continue
         try:
             h = hashlib.sha1()
-            with open(folder.path / f.name, "rb") as fh:
+            with open(file_path, "rb") as fh:
                 for chunk in iter(lambda: fh.read(1024 * 1024), b""):
                     h.update(chunk)
-            hashes[f.rel] = h.hexdigest()[:12]
+            digest = h.hexdigest()[:12]
+            hashes[f.rel] = digest
+            if cache is not None:
+                cache.put(file_path, f.size, f.mtime_ns, digest)
         except OSError:
             hashes[f.rel] = ""
     return hashes
@@ -2173,6 +2279,28 @@ def update_cards(
     recursive: bool = True,
     selection: set[str] | list[str] | None = None,
     selection_provided: bool = False,
+    hash_cache: "HashCache | None" = None,
+) -> UpdateSummary:
+    """Public wrapper: optionally activates a content-hash cache."""
+
+    if hash_cache is None:
+        return _update_cards_impl(
+            root, cfg, on_progress, dry_run, recursive, selection, selection_provided
+        )
+    with use_hash_cache(hash_cache):
+        return _update_cards_impl(
+            root, cfg, on_progress, dry_run, recursive, selection, selection_provided
+        )
+
+
+def _update_cards_impl(
+    root: Path,
+    cfg: ObsidianizeConfig | None = None,
+    on_progress=None,
+    dry_run: bool = False,
+    recursive: bool = True,
+    selection: set[str] | list[str] | None = None,
+    selection_provided: bool = False,
 ) -> UpdateSummary:
     """Create/refresh cards for the whole tree.
 
@@ -2303,6 +2431,30 @@ def _review_is_ours(content: str) -> bool:
     return props.get("type") == "обзор" and bool(props.get("generated"))
 
 
+def _notes_is_ours(content: str) -> bool:
+    """True when an orphaned ``*_заметки.md`` file has the Obsidianizer shape.
+
+    Used when the paired card is already gone: the notes file is still ours if
+    its frontmatter carries the Obsidianizer notes fields (current or legacy
+    user-field names) or the default working-notes heading. A foreign file
+    that merely happens to share the suffix is left untouched.
+    """
+
+    try:
+        props = parse_frontmatter(content)
+    except Exception:  # noqa: BLE001 — unreadable frontmatter is never ours
+        props = {}
+    if isinstance(props, dict):
+        if any(k in props for k in ("file_comments", "folder_comments")):
+            return True
+        hits = sum(1 for k in YAML_KEYS if k in props)
+        legacy_hits = sum(1 for k in OLD_KEY_MAP if k in props)
+        if hits + legacy_hits >= 3:
+            return True
+    body = _strip_frontmatter(content.lstrip("\ufeff"))
+    return body.lstrip().startswith("# Рабочие заметки")
+
+
 def _cleanup_unlink(
     path: Path, rel: str, summary: CleanupSummary, dry_run: bool
 ) -> None:
@@ -2321,9 +2473,10 @@ def owned_artifacts(directory: Path) -> list[Path]:
     """Existing Obsidianizer-owned derived files of one folder.
 
     Ownership rule (shared with cleanup): own card by ``obsidianizer: true``;
-    notes file only as a pair with our card; review by its frontmatter shape
-    (``type: обзор`` + ``generated``) or as a pair with our card. Foreign files
-    are never returned.
+    notes file as a pair with our card, or (when the card is already gone) by
+    its Obsidianizer frontmatter/template shape; review by its frontmatter
+    shape (``type: обзор`` + ``generated``) or as a pair with our card.
+    Foreign files are never returned.
     """
 
     name = directory.name
@@ -2341,11 +2494,20 @@ def owned_artifacts(directory: Path) -> list[Path]:
     out: list[Path] = []
     if card_owned:
         out.append(card_p)
-    # Notes files carry no ownership marker: they belong to the Obsidianizer
-    # only as a pair with our card. A foreign or orphaned notes file is never
-    # considered ours.
-    if card_owned and notes_p.is_file():
-        out.append(notes_p)
+    # Notes files belong to the Obsidianizer as a pair with our card, or —
+    # when the card was already deleted — when the notes file still carries
+    # the Obsidianizer frontmatter/template shape. A foreign file that merely
+    # shares the suffix is never considered ours.
+    if notes_p.is_file():
+        if card_owned:
+            out.append(notes_p)
+        else:
+            try:
+                notes_owned = _notes_is_ours(notes_p.read_text(encoding="utf-8"))
+            except OSError:
+                notes_owned = False
+            if notes_owned:
+                out.append(notes_p)
     if review_p.is_file():
         review_owned = card_owned
         if not review_owned:

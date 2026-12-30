@@ -1,6 +1,6 @@
 # Obsidianizer
 
-## [Unreleased]
+## [0.8.0] - 2026-12-31
 
 ### Fixed
 - **`Obsidianizer.bat` double-click launcher** now falls back to the Windows
@@ -9,14 +9,35 @@
   install hint when no Python 3 is found.
 
 ### Added
-- **Cleanup of notes in unselected/excluded folders** — the tab-1 button
-  «🧹 Delete notes of unselected» removes Obsidianizer-owned cards
-  (`obsidianizer: true`), their paired `*_заметки.md` files and own
-  `*_обзор.md` reviews in every unchecked (excluded) folder and its subtree.
-  Checked folders and their ancestor containers are protected; foreign files
-  are never deleted and are reported as skipped. Unchecking a folder with
-  Obsidianizer notes prompts once (batch unchecking shows one shared warning);
-  the cleanup button shows only a short count summary, no per-file list.
+- **Fast repeated scans: persistent content-hash index** — `scan-hash-index.json`
+  (next to `config.yml`, gitignored) stores the sha1 of every scanned project
+  file keyed by `(path, size, mtime_ns)`. Tab-1 `obs_scan` and `update_cards`
+  reuse it, so unchanged files are never re-read on the next scan; only new or
+  changed files are hashed. The first scan builds the index (as before), later
+  scans of the same tree are several times faster (benchmark on 5093 folders,
+  ~50k files: 31.5 s → 5.1 s). A corrupt/missing index simply falls back to a
+  full re-hash.
+- **Checkbox = desired Obsidianize state; Obsidianize synchronizes** — on scan
+  a non-excluded folder is checked when it or a nested folder already has
+  Obsidianizer files (new subfolders inside an Obsidianized project are pulled
+  in; the root row is an aggregate and does not force top-level projects).
+  Excluded folders are always unchecked and disabled — exclusion wins.
+- **Tri-state checkboxes** — normal green: checked and fully Obsidianized;
+  muted green: checked but partially Obsidianized (missing cards in the
+  subtree and/or excluded folders still hold cards); unchecked: empty or
+  marked for cleanup. Checking cascades to the whole non-excluded subtree and
+  ancestor containers. Unchecking cascades and asks OK/Cancel: OK only marks
+  the folders for cleanup, Cancel restores the previous checkbox state —
+  nothing is deleted immediately.
+- **Obsidianize cleans first, then creates/updates** — every unchecked folder
+  (including all excluded folders and their subtrees) is cleaned of
+  Obsidianizer files: own cards (`obsidianizer: true`), `*_заметки.md`
+  (including orphaned notes recognized by frontmatter/template even when the
+  card is already gone) and own `*_обзор.md` reviews. Then cards are
+  created/updated in checked folders. Foreign/user files are never deleted.
+  With only pending cleanup and no checked folders the run only cleans. After
+  cleanup an excluded folder has no Obsidianizer `.md` files and shows the
+  card status «- нет» on the next scan.
 
 ## [0.7.4] - 2026-10-14
 

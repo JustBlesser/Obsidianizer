@@ -74,13 +74,42 @@ def test_cleanup_skips_foreign_and_orphan_notes(tmp_path: Path) -> None:
     }
 
 
-def test_cleanup_does_not_delete_orphan_notes_without_own_card(tmp_path: Path) -> None:
+def test_cleanup_removes_orphan_notes_when_card_already_deleted(tmp_path: Path) -> None:
+    _mk(tmp_path, "docs")
+    update_cards(tmp_path, ObsidianizeConfig())
+    docs = tmp_path / "docs"
+    # simulate a card deleted earlier: the Obsidianizer notes file remains
+    (docs / "docs.md").unlink()
+    assert (docs / "docs_заметки.md").exists()
+
+    dry = cleanup_excluded_artifacts(tmp_path, ["docs"], dry_run=True)
+    assert dry.removed == ["docs/docs_заметки.md"]
+    assert (docs / "docs_заметки.md").exists()
+
+    res = cleanup_excluded_artifacts(tmp_path, ["docs"])
+    assert res.removed == ["docs/docs_заметки.md"]
+    assert not (docs / "docs_заметки.md").exists()
+
+
+def test_cleanup_does_not_delete_foreign_orphan_notes(tmp_path: Path) -> None:
     docs = _mk(tmp_path, "docs")
     (docs / "docs_заметки.md").write_text("мой текст\n", encoding="utf-8")
     summary = cleanup_excluded_artifacts(tmp_path, ["docs"])
     assert (docs / "docs_заметки.md").exists()
     assert summary.removed == []
     assert summary.skipped == ["docs/docs_заметки.md"]
+
+
+def test_obs_scan_counts_orphan_notes_for_cleanup(tmp_path: Path) -> None:
+    _mk(tmp_path, "docs")
+    update_cards(tmp_path, ObsidianizeConfig())
+    docs = tmp_path / "docs"
+    (docs / "docs.md").unlink()
+    app = _ui_app(tmp_path)
+    r = app.obs_scan(str(tmp_path))
+    by_rel = {f["rel"]: f for f in r["folders"]}
+    assert by_rel["docs"]["card"] == "missing"
+    assert by_rel["docs"]["notes_count"] == 1  # orphan notes still offered
 
 
 def test_cleanup_protects_checked_rels_and_ancestors(tmp_path: Path) -> None:
@@ -203,17 +232,60 @@ def test_cleanup_ui_and_i18n_contract() -> None:
     html = (web / "app.html").read_text(encoding="utf-8")
     js = (web / "app.js").read_text(encoding="utf-8")
     i18n = (web / "i18n.js").read_text(encoding="utf-8")
-    assert 'id="btnObsCleanup"' in html
-    assert "function runObsCleanup" in js
+    # no dedicated cleanup button: deletion is offered on unchecking a folder
+    assert "btnObsCleanup" not in html
+    assert "btnObsCleanup" not in js
+    assert "runObsCleanup" not in js
     assert "obs_cleanup_excluded" in js
-    assert 'btnObsCleanup' in js
-    # unchecking a folder with notes asks once (single or batch)
-    assert "function obsConfirmUncheck" in js
-    assert "obsNotesCount" in js
-    assert "obs.uncheck_confirm_one" in js
-    assert "obs.uncheck_confirm_many" in js
-    # the cleanup button shows a short summary, not a per-file list
-    assert "r.removed || []).slice(0, 12)" not in js
+    assert "function obsOfferCleanup" in js
+    assert "function obsDescendants" in js
+    assert "obs.uncheck_delete_confirm_one" in js
+    assert "obs.uncheck_delete_confirm_many" in js
+    # the question is an in-app DOM modal, not native window.confirm
+    assert 'id="confirmModal"' in html
+    assert 'id="confirmText"' in html
+    assert 'id="btnConfirmOk"' in html
+    assert 'id="btnConfirmCancel"' in html
+    assert "function uiConfirm" in js
+    assert "obs.uncheck_delete_confirm_one" in i18n
+    assert "modal.confirm_title" in i18n
+    # Unchecking only MARKS folders: dry-run decides whether to ask, the
+    # question is OK/Cancel, and nothing is deleted until Obsidianize.
+    offer = js[js.find("function obsOfferCleanup"): js.find("function obsSetAll")]
+    assert "obs_cleanup_excluded" in offer
+    assert "dry_run: true" in offer
+    assert "dry_run: false" not in offer
+    assert 'uiConfirm(msg, "modal.ok")' in offer
+    assert "window.confirm" not in offer
+    assert "obsSelectionFresh" not in offer
+    # Cancel restores the snapshot; OK only marks the folders (status warn)
+    assert "obsChecked[k] = snapshot[k]" in offer
+    assert 'setStatus(t("obs.cleanup_pending"' in offer
+    # checking/unchecking cascades to the whole subtree (excluded stay off)
+    start = js.find("box.onchange = function (e) {")
+    assert start >= 0
+    block = js[start: start + 1200]
+    assert "obsSetBranch(rel, true)" in block
+    assert "obsSetBranch(rel, false)" in block
+    assert "obsOfferCleanup(obsDescendants(rel), snapshot)" in block
+    # Obsidianize synchronizes: cleanup of unchecked/excluded first, then
+    # update cards for the selected folders only.
+    run = js[js.find("function runObs()"): js.find("function pickFolderObs")]
+    assert "obs_cleanup_excluded" in run
+    assert "dry_run: false" in run
+    assert "protect: selection" in run
+    assert "selection_provided: fresh" in run
+    # Tri-state model: checked = Obsidianized, muted green = partially
+    # Obsidianized, excluded = unchecked + disabled; exclusion always wins.
+    assert "function obsRecomputeIndeterminate" in js
+    assert "obsIndeterminate" in js
+    assert "obs-indet" in js
+    assert "disabled title=" in js
+    assert "obsSetBranch" in js
+    assert "row.excluded ? false : true" in js
+    assert "obsPendingCleanupCount" in js
+    assert "input[data-obs-check].obs-indet" in (web / "app.css").read_text(encoding="utf-8")
+    # old button/confirm keys are gone from both language tables
     for key in (
         "obs.cleanup",
         "obs.cleanup_title",
@@ -221,10 +293,22 @@ def test_cleanup_ui_and_i18n_contract() -> None:
         "obs.cleanup_rescan",
         "obs.cleanup_nothing",
         "obs.cleanup_confirm",
+        "obs.uncheck_confirm_one",
+        "obs.uncheck_confirm_many",
+    ):
+        assert f'"{key}"' not in i18n, key
+    for key in (
+        "obs.uncheck_delete_confirm_one",
+        "obs.uncheck_delete_confirm_many",
         "obs.cleanup_done",
         "obs.cleanup_skipped",
         "obs.cleanup_failed",
-        "obs.uncheck_confirm_one",
-        "obs.uncheck_confirm_many",
+        "obs.indet_title",
+        "obs.excluded_disabled",
+        "obs.cleanup_pending",
+        "obs.cleanup_pending_done",
+        "status.obs_cleaning",
+        "modal.confirm_title",
+        "modal.ok",
     ):
         assert i18n.count(f'"{key}"') >= 2, key
